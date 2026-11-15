@@ -163,6 +163,7 @@ async def read_direct_airtouch_status(config):
             "target_temperature": aircon.target_temperature,
             "current_temperature": aircon.current_temperature,
             "fan_mode": enum_name(aircon.selected_fan_speed),
+            "fan_modes": [enum_name(speed) for speed in aircon.supported_fan_speeds],
             "zones": zones,
             "active_zone_count": len([zone for zone in zones if zone.get("on")]),
             "message": "AirTouch status loaded directly.",
@@ -215,7 +216,7 @@ def read_zone_status(name, entity_id):
     }
 
 
-def run_airtouch_command(command, mode=None, zone=None, target_temperature=None):
+def run_airtouch_command(command, mode=None, zone=None, target_temperature=None, fan_mode=None):
     config = get_airtouch_config()
 
     if should_use_direct_airtouch(config):
@@ -225,6 +226,7 @@ def run_airtouch_command(command, mode=None, zone=None, target_temperature=None)
             mode=mode,
             zone=zone,
             target_temperature=target_temperature,
+            fan_mode=fan_mode,
         )
 
     return run_home_assistant_airtouch_command(
@@ -232,13 +234,16 @@ def run_airtouch_command(command, mode=None, zone=None, target_temperature=None)
         mode=mode,
         zone=zone,
         target_temperature=target_temperature,
+        fan_mode=fan_mode,
     )
 
 
-def run_home_assistant_airtouch_command(command, mode=None, zone=None, target_temperature=None):
+def run_home_assistant_airtouch_command(command, mode=None, zone=None, target_temperature=None, fan_mode=None):
     normalised = (command or "").strip().lower()
 
-    if normalised == "set_mode":
+    if normalised == "set_fan_mode":
+        result = set_airtouch_fan_mode(fan_mode)
+    elif normalised == "set_mode":
         result = set_airtouch_mode(mode)
     elif normalised == "set_temperature":
         result = set_airtouch_target_temperature(target_temperature)
@@ -265,13 +270,14 @@ def run_home_assistant_airtouch_command(command, mode=None, zone=None, target_te
         "mode": mode,
         "zone": zone,
         "target_temperature": target_temperature,
+        "fan_mode": fan_mode,
         "backend": "home_assistant",
         "home_assistant_result": result,
         "status": get_airtouch_status(),
     }
 
 
-def run_direct_airtouch_command(config, command, mode=None, zone=None, target_temperature=None):
+def run_direct_airtouch_command(config, command, mode=None, zone=None, target_temperature=None, fan_mode=None):
     normalised = (command or "").strip().lower()
 
     try:
@@ -282,6 +288,7 @@ def run_direct_airtouch_command(config, command, mode=None, zone=None, target_te
                 mode=mode,
                 zone=zone,
                 target_temperature=target_temperature,
+                fan_mode=fan_mode,
             )
         )
     except Exception as exc:
@@ -293,12 +300,13 @@ def run_direct_airtouch_command(config, command, mode=None, zone=None, target_te
         "mode": mode,
         "zone": zone,
         "target_temperature": target_temperature,
+        "fan_mode": fan_mode,
         "backend": "direct",
         "status": get_airtouch_status(),
     }
 
 
-async def write_direct_airtouch_command(config, command, mode=None, zone=None, target_temperature=None):
+async def write_direct_airtouch_command(config, command, mode=None, zone=None, target_temperature=None, fan_mode=None):
     requested_command = command
 
     async def write_command(airtouch, pyairtouch):
@@ -306,7 +314,12 @@ async def write_direct_airtouch_command(config, command, mode=None, zone=None, t
         normalised_mode = (mode or "").strip().lower()
         completed_command = requested_command
 
-        if requested_command == "set_mode":
+        if requested_command == "set_fan_mode":
+            speed = lookup_enum(pyairtouch.AcFanSpeed, fan_mode, "fan speed")
+            if speed not in aircon.supported_fan_speeds:
+                raise HomeAssistantUnavailable("This air conditioner does not support that fan speed.")
+            await aircon.set_fan_speed(speed)
+        elif requested_command == "set_mode":
             if normalised_mode == "off":
                 await aircon.set_power(pyairtouch.AcPowerControl.TURN_OFF)
                 completed_command = "turn_off"
@@ -346,6 +359,17 @@ async def write_direct_airtouch_command(config, command, mode=None, zone=None, t
         return {"command": completed_command}
 
     return await with_direct_airtouch(config, write_command)
+
+
+def set_airtouch_fan_mode(fan_mode):
+    config = get_airtouch_config()
+    state = get_entity_state(config["ac_entity_id"])
+    supported = (state.get("attributes") or {}).get("fan_modes") or []
+    if fan_mode not in supported:
+        raise HomeAssistantUnavailable("This air conditioner does not support that fan speed.")
+    return call_home_assistant_service("climate", "set_fan_mode", {
+        "entity_id": config["ac_entity_id"], "fan_mode": fan_mode,
+    })
 
 
 def set_airtouch_target_temperature(target_temperature):

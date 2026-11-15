@@ -1,5 +1,5 @@
 name: CASE Core
-version: "0.1.91"
+version: "0.1.92"
 slug: case_core
 description: Local-first household assistant API, worker and web UI.
 url: https://github.com/jamesb131/case-home-assistant
@@ -56,6 +56,12 @@ options:
   shelly_oven_channel: 1
   internet_monitor_url: http://2e435b46-case-internet-monitor:8090
   gaggimate_host: 192.168.0.116
+  yardian_host: 192.168.0.159
+  yardian_token: ""
+  hot_water_smart_enabled: false
+  hot_water_shelly_host: 192.168.0.4
+  hot_water_switch_id: 0
+  hot_water_heater_kw: 3.6
   gaggimate_ws_protocol: ws
   gaggimate_timeout: 3
   gaggimate_poll_interval: 60
@@ -121,6 +127,12 @@ schema:
   shelly_oven_channel: int(0,2)
   internet_monitor_url: url
   gaggimate_host: str
+  yardian_host: str
+  yardian_token: password?
+  hot_water_smart_enabled: bool
+  hot_water_shelly_host: str
+  hot_water_switch_id: int(0,3)
+  hot_water_heater_kw: float(0.1,10)
   gaggimate_ws_protocol: list(ws|wss)
   gaggimate_timeout: int(1,30)
   gaggimate_poll_interval: int(30,)

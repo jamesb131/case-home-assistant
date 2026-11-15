@@ -1,6 +1,7 @@
 import json
 import os
 import uuid
+import time
 
 from websocket import WebSocketTimeoutException, create_connection
 
@@ -40,7 +41,9 @@ def get_gaggimate_host():
 
 
 def get_gaggimate_status():
-    message = wait_for_message(lambda payload: payload.get("tp") == "evt:status")
+    message = wait_for_message(
+        lambda payload: payload.get("tp") == "evt:status" and "m" in payload and "ct" in payload
+    )
     return normalise_status(message)
 
 
@@ -118,12 +121,26 @@ def change_mode(mode):
 
 def wait_for_message(predicate, send_request=None):
     def read(ws):
+        deadline = time.monotonic() + float(os.getenv("GAGGIMATE_TIMEOUT", str(GAGGIMATE_TIMEOUT_SECONDS)))
+        status = {}
         if send_request:
             send_request(ws)
 
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise WebSocketTimeoutException("Timed out waiting for the requested GaggiMate response")
+            ws.settimeout(remaining)
             raw = ws.recv()
+            if not raw:
+                raise GaggimateUnavailable("GaggiMate closed the connection before responding")
             payload = json.loads(raw)
+
+            # New firmware sends slow state and fast telemetry as separate deltas.
+            # Merge only status frames from this connection, never response messages.
+            if payload.get("tp") == "evt:status":
+                status.update(payload)
+                payload = dict(status)
 
             if predicate(payload):
                 return payload

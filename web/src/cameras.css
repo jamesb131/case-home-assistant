@@ -1,0 +1,12 @@
+.cameraGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+.card.cameraCard { padding: 0; overflow: hidden; min-width: 0; }
+.cameraViewport { aspect-ratio: 16 / 9; background: #0f172a; color: white; display: grid; place-items: center; position: relative; min-height: 0; }
+.cameraViewport video, .cameraViewport img { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
+.cameraOpen { position: absolute; inset: 0; border: 0; background: transparent; cursor: zoom-in; }
+.cameraOpen:focus-visible { outline: 3px solid #60a5fa; outline-offset: -3px; }
+.cameraToolbar { padding: 14px 16px; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.cameraError { padding: 10px 16px; background: #fff7ed; color: #9a3412; }
+.card.cameraExpanded { position: fixed; inset: 0; z-index: 1000; border: 0; border-radius: 0; background: #0f172a; color: white; display: flex; flex-direction: column; }
+.cameraExpanded .cameraViewport { flex: 1; aspect-ratio: auto; overflow: hidden; }
+.cameraExpanded .cameraToolbar { flex: 0 0 auto; padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+.cameraExpanded .tiny { color: #cbd5e1; }

@@ -1,4 +1,5 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from app.db import get_connection
 from app.repositories.tasks_repository import get_task
@@ -131,7 +132,7 @@ def get_task_template(template_id):
 
 
 def generate_recurring_tasks(days_ahead: int = 21):
-    today = date.today()
+    today = datetime.now(ZoneInfo("Australia/Perth")).date()
     end = today + timedelta(days=days_ahead)
 
     templates = get_task_templates(active_only=True)
@@ -228,6 +229,7 @@ def create_task_from_template(template, occurrence_date):
             )
             VALUES (%s, %s, %s, %s, %s, 'recurring', %s, %s, %s, %s)
             ON CONFLICT (recurring_template_id, occurrence_date)
+            WHERE recurring_template_id IS NOT NULL AND occurrence_date IS NOT NULL
             DO NOTHING
             RETURNING id;
             """,
@@ -256,7 +258,13 @@ def create_task_from_template(template, occurrence_date):
         cur.close()
         conn.close()
 
-    return get_task(task_id)
+    # Future tasks are deliberately hidden by get_task until visible_at.
+    # Still report their creation accurately to the worker and generate endpoint.
+    return get_task(task_id) or {
+        "id": str(task_id), "title": template["title"],
+        "due_date": due_date.isoformat(),
+        "visible_at": visible_at.isoformat() if visible_at else None,
+    }
 
 
 def expire_old_generated_tasks():
@@ -274,7 +282,7 @@ def expire_old_generated_tasks():
             source = 'recurring'
             AND status = 'pending'
             AND expires_at IS NOT NULL
-            AND expires_at < CURRENT_DATE;
+            AND expires_at < (NOW() AT TIME ZONE 'Australia/Perth')::date;
         """
     )
 

@@ -1,5 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import Hls from "hls.js";
+import { useEffect, useId, useRef, useState } from "react";
+import HomeClock from "./HomeClock";
+import KidMascot from "./KidMascot";
+import YardianCard from "./YardianCard";
+import HotWaterCard from "./HotWaterCard";
+import useAnimatedValues from "./useAnimatedValues";
+import CamerasPage from "./CamerasPage";
 import {
   CalendarDays,
   Baby,
@@ -24,7 +29,7 @@ import {
   Zap,
 } from "lucide-react";
 
-import { API_BASE, API_TOKEN, apiFetch } from "./config";
+import { API_BASE, apiFetch } from "./config";
 import HalloweenDecor from "./HalloweenDecor";
 import { HALLOWEEN_START, HALLOWEEN_END, isHalloweenActive } from "./halloween";
 
@@ -2083,13 +2088,7 @@ function App() {
                 <h1 style={{ margin: 0, fontSize: "32px", lineHeight: 1.1 }}>
                   {greeting()}
                 </h1>
-                <div style={{ marginTop: "8px", fontSize: "15px", color: "#6b7280" }}>
-                  {new Date().toLocaleDateString([], {
-                    weekday: "long",
-                    day: "numeric",
-                    month: "long",
-                  })}
-                </div>
+                <HomeClock />
               </section>
 
               <section
@@ -2194,6 +2193,7 @@ function App() {
 
                 {!isMobile && (
                   <div
+                    className="homeDeviceGrid"
                     style={{
                       display: "grid",
                       gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
@@ -2927,6 +2927,11 @@ function App() {
       )}
 
       <style>{`
+        .homeDeviceGrid > div, .homeContentGrid .card { min-width: 0; }
+        @media (min-width: 821px) and (max-width: 1200px) {
+          .homeDeviceGrid { grid-template-columns: minmax(0, 1fr) !important; }
+        }
+
         .card {
           background: white;
           border-radius: 22px;
@@ -4184,64 +4189,76 @@ function MusicHomeCard() {
   const [error, setError] = useState(null);
   const audioRef = useRef(null);
   const station = RADIO_STATIONS[stationIndex] || RADIO_STATIONS[0];
-  const streamAttemptRef = useRef(0);
+  const [isStarting, setIsStarting] = useState(false);
 
-  useEffect(() => {
-    return () => {
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
-    };
-  }, []);
+  function stopRadio() {
+    const audio = audioRef.current;
+    audioRef.current = null;
+    if (audio) {
+      audio.onerror = null;
+      audio.onended = null;
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+    }
+  }
+
+  useEffect(() => () => stopRadio(), []);
 
   function changeStation(direction) {
+    stopRadio();
     setError(null);
     setIsPlaying(false);
-
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current = null;
-    }
-
+    setIsStarting(false);
     setStationIndex((current) => (current + direction + RADIO_STATIONS.length) % RADIO_STATIONS.length);
   }
 
-  async function toggleRadio() {
+  function toggleRadio() {
     setError(null);
-
-    if (!audioRef.current) {
-      streamAttemptRef.current = 0;
-      audioRef.current = new Audio(station.streamUrls[0]);
-      audioRef.current.preload = "none";
-      audioRef.current.onended = () => setIsPlaying(false);
-      audioRef.current.onerror = () => {
-        const fallbackUrl = station.streamUrls[streamAttemptRef.current + 1];
-        if (fallbackUrl) {
-          streamAttemptRef.current += 1;
-          audioRef.current.src = fallbackUrl;
-          audioRef.current.load();
-          audioRef.current.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
-          return;
-        }
-        setIsPlaying(false);
-        setError("Radio stream could not play here. Try another station or refresh.");
-      };
-    }
-
-    if (isPlaying) {
-      audioRef.current.pause();
+    if (audioRef.current) {
+      stopRadio();
       setIsPlaying(false);
+      setIsStarting(false);
       return;
     }
-
-    try {
-      await audioRef.current.play();
-      setIsPlaying(true);
-    } catch {
+    // Each play opens a fresh connection to the live edge, never paused audio.
+    const audio = new Audio();
+    audioRef.current = audio;
+    audio.preload = "none";
+    setIsStarting(true);
+    let attempt = 0;
+    const play = () => {
+      const thisAttempt = attempt;
+      audio.src = station.streamUrls[attempt];
+      audio.play().then(() => {
+        if (audioRef.current !== audio) return;
+        setIsPlaying(true);
+        setIsStarting(false);
+      }).catch((err) => {
+        if (audioRef.current !== audio || attempt !== thisAttempt || err.name === "AbortError") return;
+        stopRadio();
+        setIsPlaying(false);
+        setIsStarting(false);
+        setError("The station stream could not start. Try another station.");
+      });
+    };
+    audio.onerror = () => {
+      if (audioRef.current !== audio) return;
+      if (++attempt < station.streamUrls.length) play();
+      else {
+        stopRadio();
+        setIsPlaying(false);
+        setIsStarting(false);
+        setError("Radio stream could not play here. Try another station.");
+      }
+    };
+    audio.onended = () => {
+      if (audioRef.current !== audio) return;
+      stopRadio();
       setIsPlaying(false);
-      const detail = error?.name === "NotSupportedError" ? "This browser does not support this station's audio format." : "The station stream could not start.";
-      setError(detail);
-    }
+      setIsStarting(false);
+    };
+    play();
   }
 
   return (
@@ -4269,7 +4286,7 @@ function MusicHomeCard() {
           ].map(([value, label]) => (
             <button
               key={value}
-              onClick={() => setMode(value)}
+              onClick={() => { stopRadio(); setIsPlaying(false); setIsStarting(false); setMode(value); }}
               style={{
                 border: "none",
                 background: mode === value ? "#111827" : "transparent",
@@ -4288,8 +4305,8 @@ function MusicHomeCard() {
         {mode === "abc" && (
           <button
             onClick={toggleRadio}
-            aria-label={isPlaying ? `Pause ${station.title}` : `Play ${station.title}`}
-            title={isPlaying ? `Pause ${station.title}` : `Play ${station.title}`}
+            aria-label={(isPlaying || isStarting) ? `Stop ${station.title}` : `Play ${station.title}`}
+            title={(isPlaying || isStarting) ? `Stop ${station.title}` : `Play ${station.title}`}
             style={{
               border: "none",
               background: "#111827",
@@ -4302,7 +4319,7 @@ function MusicHomeCard() {
               fontSize: "16px",
             }}
           >
-            {isPlaying ? "❚❚" : "▶"}
+            {isStarting ? "…" : isPlaying ? "■" : "▶"}
           </button>
         )}
       </div>
@@ -4456,6 +4473,9 @@ function RoborockHomeCard({ status, onCommand, onOpen, onRefresh, style }) {
 }
 
 function EnergyCard({ icon, label, value, unit, subtext, inlineSubtext, color = "#111827" }) {
+  const numeric = value !== null && value !== "" && Number.isFinite(Number(value));
+  const animated = useAnimatedValues({ value: numeric ? Number(value) : null }, `${label}:${unit}`);
+  const decimals = String(value).split(".")[1]?.length || 0;
   return (
     <div className="card energyCard">
       <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
@@ -4471,7 +4491,7 @@ function EnergyCard({ icon, label, value, unit, subtext, inlineSubtext, color = 
               whiteSpace: "nowrap",
             }}
           >
-            {value} <span style={{ fontSize: "12px", fontWeight: 800 }}>{unit}</span>
+            <span style={{ fontVariantNumeric: "tabular-nums" }}>{numeric && animated.value !== null ? animated.value.toFixed(decimals) : value}</span> <span style={{ fontSize: "12px", fontWeight: 800 }}>{unit}</span>
             {inlineSubtext && (
               <span style={{ fontSize: "12px", fontWeight: 900, marginLeft: "7px" }}>
                 {inlineSubtext}
@@ -4781,7 +4801,8 @@ function periodLabel(period) {
 
 function EnergyFlowCard({ summary, activePeriod, onPeriodChange }) {
   const unit = summary?.unit || (activePeriod === "now" ? "kW" : "kWh");
-  const values = summary?.values || {};
+  const values = useAnimatedValues(summary?.values || {}, `${activePeriod}:${unit}`);
+  const gradientPrefix = useId().replace(/:/g, "");
   const batterySoc = Number(values.battery_soc);
   const showBatterySoc = activePeriod === "now" && unit === "kW" && Number.isFinite(batterySoc);
   const sources = [
@@ -4809,7 +4830,7 @@ function EnergyFlowCard({ summary, activePeriod, onPeriodChange }) {
     { id: "ev", label: "EV", value: values.ev || 0, color: "#ef4444" },
     { id: "hot-water", label: "HW", value: hotWater, color: "#f97316" },
     { id: "grid", label: "Grid", value: values.grid_export || 0, color: "#4f46e5" },
-  ].filter((item) => !item.optional || item.value > 0.01);
+  ];
 
   const sourceBlocks = layoutFlowBlocks(sources, 22, 718);
   const sinkBlocks = layoutFlowBlocks(sinks, 22, 718);
@@ -4819,19 +4840,19 @@ function EnergyFlowCard({ summary, activePeriod, onPeriodChange }) {
     <div>
       <svg viewBox="0 0 560 760" style={{ width: "100%", display: "block", marginTop: "10px" }}>
         <defs>
-          {flows.map((flow, index) => (
-            <linearGradient key={`flow-gradient-${index}`} id={`flow-gradient-${index}`} x1="0" x2="1">
+          {flows.map((flow) => (
+            <linearGradient key={`${flow.source.id}-${flow.sink.id}`} id={`${gradientPrefix}-${flow.source.id}-${flow.sink.id}`} x1="0" x2="1">
               <stop offset="0%" stopColor={flow.source.color} stopOpacity="0.58" />
               <stop offset="100%" stopColor={flow.sink.color} stopOpacity="0.58" />
             </linearGradient>
           ))}
         </defs>
 
-        {flows.map((flow, index) => (
+        {flows.map((flow) => (
           <path
-            key={`flow-${index}`}
+            key={`${flow.source.id}-${flow.sink.id}`}
             d={flow.path}
-            fill={`url(#flow-gradient-${index})`}
+            fill={`url(#${gradientPrefix}-${flow.source.id}-${flow.sink.id})`}
             opacity="0.62"
           />
         ))}
@@ -6446,8 +6467,8 @@ function TaskModal({ task, onClose, onSave }) {
 }
 
 const KID_THEMES = {
-  Leo: PERSON_THEMES.Leo,
-  Benny: PERSON_THEMES.Benny,
+  Leo: { ...PERSON_THEMES.Leo, primary: "#237cab", soft: "#e6f5fc", border: "#9ed4ee", text: "#165073", mascot: "Blastoise" },
+  Benny: { ...PERSON_THEMES.Benny, primary: "#348873", soft: "#e6f5ed", border: "#a7d8bb", text: "#245e4d", mascot: "Venusaur" },
 };
 
 const DEFAULT_KID_RESPONSIBILITIES = [
@@ -6528,7 +6549,9 @@ function KidsPage({ tasks, isMobile = false }) {
         overflow: "hidden",
       }}
     >
-      <section style={{ marginBottom: "18px" }}>
+      <section style={{ marginBottom: "18px", background: `linear-gradient(120deg, ${theme.soft}, white)`, border: `1px solid ${theme.border}`, borderRadius: 22, padding: "16px 22px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: 16 }}>
+        <KidMascot kind={theme.mascot} />
+        <div>
       <h1
         style={{
           margin: 0,
@@ -6539,11 +6562,11 @@ function KidsPage({ tasks, isMobile = false }) {
           gap: "10px",
         }}
       >
-        <span style={{ fontSize: "38px" }}>{theme.emoji}</span>
-        Kids
+        {selectedKid}’s {theme.mascot} crew
       </h1>
         <div style={{ marginTop: "8px", fontSize: "15px", color: "#6b7280" }}>
           Weekly responsibilities and kid-specific tasks
+        </div>
         </div>
       </section>
 
@@ -6562,6 +6585,7 @@ function KidsPage({ tasks, isMobile = false }) {
               justifyContent: "space-between",
               alignItems: "center",
               marginBottom: "20px",
+              flexWrap: "wrap", gap: "12px",
             }}
           >
             <div>
@@ -6625,12 +6649,12 @@ function KidsPage({ tasks, isMobile = false }) {
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "230px repeat(7, 1fr)",
-              gap: "8px",
+              gridTemplateColumns: isMobile ? "repeat(7, minmax(0, 1fr))" : "230px repeat(7, 1fr)",
+              gap: isMobile ? "5px" : "8px",
               alignItems: "stretch",
             }}
           >
-            <div />
+            {!isMobile && <div />}
 
             {days.map((day) => (
               <div
@@ -6651,6 +6675,7 @@ function KidsPage({ tasks, isMobile = false }) {
                 <div
                   key={`${responsibility}-label`}
                   style={{
+                    gridColumn: isMobile ? "1 / -1" : undefined,
                     position: "relative",
                     background: theme.soft,
                     borderRadius: "14px",
@@ -6703,14 +6728,16 @@ function KidsPage({ tasks, isMobile = false }) {
                         }))
                       }
                       style={{
-                        minHeight: "68px",
-                        borderRadius: "18px",
+                        minHeight: isMobile ? "48px" : "68px",
+                        minWidth: 0,
+                        padding: isMobile ? "4px" : undefined,
+                        borderRadius: isMobile ? "13px" : "18px",
                         border: checked
                           ? `3px solid ${theme.primary}`
                           : `2px solid ${theme.border}`,
                         background: checked ? theme.soft : "#ffffff",
                         cursor: "pointer",
-                        fontSize: "30px",
+                        fontSize: isMobile ? "20px" : "30px",
                         fontWeight: 900,
                         color: checked ? theme.primary : "#cbd5e1",
                         transition: "all 0.15s ease",
@@ -7018,7 +7045,7 @@ function EnergyPage({
 
 function DeviceEnergyFlowCard({ summary, activePeriod, onPeriodChange, zigbeeMeters, zigbeeMetersError, isMobile }) {
   const unit = summary?.unit || (activePeriod === "now" ? "kW" : "kWh");
-  const values = summary?.values || {};
+  const values = useAnimatedValues(summary?.values || {}, `${activePeriod}:${summary?.unit || "kW"}`);
   const meterDevices = buildZigbeeDeviceLoads(zigbeeMeters, activePeriod);
   const builtInDevices = [
     { label: "HW", value: Number(values.hot_water || 0), color: "#f97316", isConfiguredMeter: true },
@@ -7983,10 +8010,13 @@ function IoTPage({
         </div>
       </section>
 
+      <YardianCard />
+      <HotWaterCard />
+
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))",
           gap: "16px",
           alignItems: "start",
         }}
@@ -8400,6 +8430,17 @@ function AirTouchCard({ status, error, onCommand, onRefresh, onOpen, compact = f
       <div style={{ height: "1px", background: "#e5e7eb", margin: "18px 0" }} />
 
       <AirtouchModeButtons status={status} onCommand={onCommand} />
+      {(status?.fan_modes || []).length > 0 && (
+        <label style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, marginTop: 14 }}>
+          <span className="muted">Fan speed</span>
+          <select value={status?.fan_mode || ""} disabled={!status?.available}
+            onChange={(event) => onCommand("set_fan_mode", { fan_mode: event.target.value })}
+            style={{ padding: "10px 14px", borderRadius: 12, border: "1px solid #cbd5e1", background: "white", font: "inherit" }}>
+            {!status?.fan_mode && <option value="" disabled>Select speed</option>}
+            {status.fan_modes.map((speed) => <option key={speed} value={speed}>{speed.replaceAll("_", " ")}</option>)}
+          </select>
+        </label>
+      )}
       <AirtouchTemperatureControl status={status} onCommand={onCommand} modeTheme={modeTheme} />
 
       {!compact && (
@@ -8761,150 +8802,6 @@ function SecurityPage({ securityStatus, assistantStatus, apiBase }) {
   );
 }
 
-function CamerasPage({ cameras, error }) {
-  return (
-    <div>
-      <section style={{ marginBottom: "18px" }}>
-        <h1 style={{ margin: 0, fontSize: "32px" }}>Cameras</h1>
-        <div className="muted" style={{ marginTop: "8px" }}>
-          Local camera views through Home Assistant
-        </div>
-      </section>
-
-      {error && <div className="card" style={{ color: "#991b1b", marginBottom: "16px" }}>{error}</div>}
-      {!cameras.length && !error && (
-        <section className="card">
-          <h2 style={{ margin: 0, fontSize: "22px" }}>No cameras configured</h2>
-          <p className="muted" style={{ marginBottom: 0 }}>
-            Add the NVR camera to Home Assistant first, then set CASE_CAMERA_ENTITIES to a JSON map such as {`{"Driveway":"camera.driveway"}`}.
-          </p>
-        </section>
-      )}
-
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "16px" }}>
-        {cameras.map((camera) => <CameraCard key={camera.key} camera={camera} />)}
-      </div>
-    </div>
-  );
-}
-
-function CameraCard({ camera }) {
-  const [src, setSrc] = useState(null);
-  const [streamUrl, setStreamUrl] = useState(null);
-  const [mjpegUrl, setMjpegUrl] = useState(null);
-  const [error, setError] = useState(null);
-  const videoRef = useRef(null);
-  const caseUrl = (url) => {
-    if (url.startsWith("http://") || url.startsWith("https://")) return url;
-    if (API_BASE.startsWith("http://") || API_BASE.startsWith("https://")) {
-      const base = new URL(API_BASE);
-      const basePath = base.pathname.replace(/\/$/, "");
-      const path = url.startsWith(basePath || "/")
-        ? url
-        : `${basePath}${url.startsWith("/") ? url : `/${url}`}`;
-      return new URL(path || "/", base.origin).toString();
-    }
-    if (url.startsWith(API_BASE)) return url;
-    return `${API_BASE}${url.startsWith("/") ? url : `/${url}`}`;
-  };
-  const cameraUrl = (url) => {
-    const resolved = new URL(caseUrl(url), window.location.origin);
-    if (API_TOKEN) resolved.searchParams.set("token", API_TOKEN);
-    return resolved.toString();
-  };
-
-  useEffect(() => {
-    let active = true;
-    apiFetch(`${API_BASE}/cameras/${camera.key}/stream`)
-      .then((response) => {
-        if (!response.ok) throw new Error(`Live stream unavailable (${response.status})`);
-        return response.json();
-      })
-      .then((json) => {
-        if (active) setStreamUrl(caseUrl(json.url));
-      })
-      .catch(() => {
-        if (active) {
-          setStreamUrl(null);
-          setMjpegUrl(cameraUrl(`/cameras/${camera.key}/mjpeg`));
-        }
-      });
-    return () => { active = false; };
-  }, [camera.key]);
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !streamUrl) return undefined;
-    let hls;
-    if (Hls.isSupported()) {
-      hls = new Hls({
-        xhrSetup: (xhr) => {
-          if (API_TOKEN) xhr.setRequestHeader("Authorization", `Bearer ${API_TOKEN}`);
-        },
-      });
-      hls.loadSource(streamUrl);
-      hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) {
-          setStreamUrl(null);
-          setMjpegUrl(cameraUrl(`/cameras/${camera.key}/mjpeg`));
-          setError(`HLS stream failed: ${data.details || "unknown error"}`);
-        }
-      });
-    } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = streamUrl;
-      video.play().catch(() => {});
-      video.onerror = () => {
-        setStreamUrl(null);
-        setMjpegUrl(cameraUrl(`/cameras/${camera.key}/mjpeg`));
-      };
-    }
-    return () => {
-      if (hls) hls.destroy();
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
-    };
-  }, [streamUrl]);
-
-  useEffect(() => {
-    let active = true;
-    let objectUrl = null;
-    const loadSnapshot = async () => {
-      try {
-        const response = await apiFetch(`${API_BASE}/cameras/${camera.key}/snapshot`);
-        if (!response.ok) throw new Error(`Snapshot unavailable (${response.status})`);
-        const blob = await response.blob();
-        if (!active) return;
-        const nextObjectUrl = URL.createObjectURL(blob);
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        objectUrl = nextObjectUrl;
-        setSrc(objectUrl);
-        setError(null);
-    } catch (err) {
-        if (active) setError(err.message);
-      }
-    };
-    loadSnapshot();
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [camera.key]);
-
-  return (
-    <section className="card" style={{ padding: 0, overflow: "hidden" }}>
-      <div style={{ aspectRatio: "16 / 9", background: "#0f172a", display: "grid", placeItems: "center" }}>
-        {streamUrl ? <video ref={videoRef} muted autoPlay playsInline controls={false} style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : mjpegUrl ? <img src={mjpegUrl} alt={camera.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : src ? <img src={src} alt={camera.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <span style={{ color: "white" }}>{error || "Loading camera…"}</span>}
-      </div>
-      <div style={{ padding: "14px 16px" }}>
-        <h2 style={{ margin: 0, fontSize: "20px" }}>{camera.name}</h2>
-        <div className="muted" style={{ marginTop: "4px" }}>Home Assistant camera</div>
-      </div>
-    </section>
-  );
-}
 
 function SecurityStatusCard({ title, ok, good, bad }) {
   return (

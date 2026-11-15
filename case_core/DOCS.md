@@ -79,3 +79,22 @@ http://desktop-pc.local:11435/api/chat
 
 CASE should continue to run when the desktop is off; the UI should show
 assistant/voice unavailable.
+
+## Yardian Pro reticulation
+
+Set `yardian_host` to the controller's LAN address and copy its local access
+token from the Yardian app into `yardian_token`. CASE then shows enabled zones,
+watering state, short manual runs and an immediate stop control on the IoT page.
+
+## Solar-aware hot water
+
+CASE can extend the Shelly Pro EM's existing 08:00–17:10 schedule when solar
+conditions are suitable. Before enabling `hot_water_smart_enabled`, add an
+enabled daily 18:00 OFF schedule on switch 0 in the Shelly app. CASE verifies
+that cutoff on every poll and will not start an extension without it.
+
+The morning extension can start from 07:00 when the battery is at least 60%,
+the day's solar outlook is strong or excellent, and current surplus can cover
+the configured heater load. The evening extension can run from 17:10 until
+18:00 while the battery remains effectively full and solar still covers the
+heater. CASE leaves the normal Shelly schedule and manual use alone.

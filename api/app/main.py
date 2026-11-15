@@ -57,6 +57,7 @@ from app.services.home_assistant_client import (
 from app.services.news_client import get_news_overview
 from app.services.roborock_client import get_roborock_status, run_roborock_command
 from app.services.airtouch_client import get_airtouch_status, run_airtouch_command
+from app.services.yardian_client import get_yardian_status, run_yardian_command, YardianUnavailable
 from app.services.zigbee_environment_service import (
     get_zigbee_environment_history,
     get_zigbee_environment_status,
@@ -74,7 +75,7 @@ import os
 import re
 import logging
 import websocket
-from urllib.parse import urljoin, urlparse, quote
+from urllib.parse import urljoin, urlparse, quote, parse_qsl, urlencode
 
 from app.routers.task_templates_router import router as task_templates_router
 
@@ -192,7 +193,7 @@ def camera_stream(camera_key: str):
     return {"url": f"{get_case_api_prefix()}/cameras/{camera_key}/hls/{quote(stream_path, safe='/')}"}
 
 
-def proxy_hls_uri(camera_key, uri, api_prefix=None):
+def proxy_hls_uri(camera_key, uri, api_prefix=None, token=None):
     parsed = urlparse(uri)
     path = parsed.path
     prefix = "/api/hls/"
@@ -200,19 +201,22 @@ def proxy_hls_uri(camera_key, uri, api_prefix=None):
         return uri
     stream_path = path.split(prefix, 1)[1]
     proxy_path = f"{api_prefix if api_prefix is not None else get_case_api_prefix()}/cameras/{camera_key}/hls/{quote(stream_path, safe='/')}"
-    return proxy_path + (f"?{parsed.query}" if parsed.query else "")
+    query = dict(parse_qsl(parsed.query))
+    if token:
+        query["token"] = token
+    return proxy_path + (f"?{urlencode(query)}" if query else "")
 
 
-def rewrite_hls_playlist(camera_key, playlist, source_url, api_prefix=None):
+def rewrite_hls_playlist(camera_key, playlist, source_url, api_prefix=None, token=None):
     def rewrite_attribute(match):
-        return f'{match.group(1)}="{proxy_hls_uri(camera_key, urljoin(source_url, match.group(2)), api_prefix)}"'
+        return f'{match.group(1)}="{proxy_hls_uri(camera_key, urljoin(source_url, match.group(2)), api_prefix, token)}"'
 
     lines = []
     for line in playlist.splitlines():
         if line.startswith("#"):
             line = re.sub(r'(URI)="([^"]+)"', rewrite_attribute, line)
         elif line.strip():
-            line = proxy_hls_uri(camera_key, urljoin(source_url, line.strip()), api_prefix)
+            line = proxy_hls_uri(camera_key, urljoin(source_url, line.strip()), api_prefix, token)
         lines.append(line)
     return "\n".join(lines) + "\n"
 
@@ -226,12 +230,14 @@ def camera_hls(camera_key: str, stream_path: str, request: Request):
     config = get_home_assistant_config()
     source_url = f"{config['url']}/api/hls/{stream_path}"
     try:
-        response = requests.get(source_url, headers=get_home_assistant_headers(), stream=True, timeout=12)
+        # Preserve LL-HLS blocking reload parameters; CASE credentials stay local.
+        params = {key: value for key, value in request.query_params.items() if key != "token"}
+        response = requests.get(source_url, params=params, headers=get_home_assistant_headers(), stream=True, timeout=12)
         response.raise_for_status()
         content_type = response.headers.get("content-type", "")
         if "mpegurl" in content_type or stream_path.endswith(".m3u8"):
             api_prefix = request.url.path.split("/cameras/", 1)[0]
-            body = rewrite_hls_playlist(camera_key, response.text, source_url, api_prefix)
+            body = rewrite_hls_playlist(camera_key, response.text, source_url, api_prefix, request.query_params.get("token"))
             response.close()
             return StreamingResponse(iter([body.encode()]), media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
 
@@ -894,9 +900,39 @@ class RoborockCommandRequest(BaseModel):
 
 class AirtouchCommandRequest(BaseModel):
     command: str
+    fan_mode: str | None = None
     mode: str | None = None
     zone: str | None = None
     target_temperature: float | None = None
+
+
+class YardianCommandRequest(BaseModel):
+    command: str
+    zone_id: int | None = None
+    duration_minutes: int = 5
+
+
+@app.get("/iot/yardian/status")
+def yardian_status():
+    return get_yardian_status()
+
+
+@app.get("/iot/hot-water/status")
+def hot_water_status():
+    snapshot = get_snapshot("iot.hot_water")
+    if not snapshot:
+        return {"enabled": False, "reason": "Smart extensions have not started yet"}
+    payload = dict(snapshot.get("payload") or {})
+    payload["captured_at"] = snapshot["captured_at"]
+    return payload
+
+
+@app.post("/iot/yardian/command")
+def yardian_command(request: YardianCommandRequest):
+    try:
+        return run_yardian_command(request.command, request.zone_id, request.duration_minutes)
+    except YardianUnavailable as exc:
+        return JSONResponse({"error": str(exc)}, status_code=503)
 
 class CalendarEventRequest(BaseModel):
     title: str
@@ -1056,6 +1092,7 @@ def airtouch_command(request: AirtouchCommandRequest):
             mode=request.mode,
             zone=request.zone,
             target_temperature=request.target_temperature,
+            fan_mode=request.fan_mode,
         )
     except HomeAssistantUnavailable as exc:
         return JSONResponse(

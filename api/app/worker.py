@@ -28,6 +28,7 @@ from app.services.weather_client import get_weather_summary
 from app.services.zigbee_environment_service import poll_zigbee_environment
 from app.services.zigbee_meter_service import poll_zigbee_meters
 from app.services.shelly_energy_client import ShellyEnergyUnavailable, read_shelly_em
+from app.services.hot_water_service import poll_hot_water
 
 
 LOG_INTERVAL_SECONDS = int(os.getenv("LOG_INTERVAL", "30"))
@@ -44,6 +45,7 @@ ROBOROCK_INTERVAL_SECONDS = int(os.getenv("ROBOROCK_POLL_INTERVAL", "60"))
 NEWS_INTERVAL_SECONDS = int(os.getenv("NEWS_REFRESH_INTERVAL_SECONDS", "1800"))
 ZIGBEE_METER_INTERVAL_SECONDS = int(os.getenv("ZIGBEE_METER_POLL_INTERVAL", "30"))
 ZIGBEE_ENVIRONMENT_INTERVAL_SECONDS = int(os.getenv("ZIGBEE_ENVIRONMENT_POLL_INTERVAL", "60"))
+HOT_WATER_INTERVAL_SECONDS = 30
 PERTH_TZ = ZoneInfo("Australia/Perth")
 
 
@@ -145,6 +147,7 @@ def poll_worker_status():
         "worker",
         details={
             "energy_interval_seconds": LOG_INTERVAL_SECONDS,
+            "hot_water_interval_seconds": HOT_WATER_INTERVAL_SECONDS,
             "weather_interval_seconds": WEATHER_INTERVAL_SECONDS,
             "calendar_interval_seconds": CALENDAR_INTERVAL_SECONDS,
             "bins_interval_seconds": BINS_INTERVAL_SECONDS,
@@ -302,6 +305,12 @@ def worker_loop():
             "name": "energy",
             "interval": LOG_INTERVAL_SECONDS,
             "job": log_energy_snapshot,
+            "next_run": 0,
+        },
+        {
+            "name": "hot_water",
+            "interval": HOT_WATER_INTERVAL_SECONDS,
+            "job": poll_hot_water,
             "next_run": 0,
         },
         {

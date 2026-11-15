@@ -1,9 +1,11 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 
 PERTH_TZ = ZoneInfo("Australia/Perth")
 PICKUP_WEEKDAY = 1  # Tuesday
+# Confirmed household collection: green on Tuesday 17 November 2026.
+GREEN_PICKUP_ANCHOR = date(2026, 11, 17)
 
 
 def handle_household_intent(intent):
@@ -60,6 +62,7 @@ def infer_target_date(intent, now):
 
 
 def get_bin_schedule(now):
+    now = now.astimezone(PERTH_TZ) if now.tzinfo else now.replace(tzinfo=PERTH_TZ)
     today = now.date()
     days_until_pickup = (PICKUP_WEEKDAY - today.weekday()) % 7
     pickup_date = today + timedelta(days=days_until_pickup)
@@ -79,12 +82,8 @@ def get_bin_schedule(now):
 
 
 def get_extra_bin(pickup_date):
-    week_number = pickup_date.isocalendar().week
-
-    if week_number % 2 == 0:
-        return "yellow recycling"
-
-    return "green organics"
+    weeks = (pickup_date - GREEN_PICKUP_ANCHOR).days // 7
+    return "green organics" if weeks % 2 == 0 else "yellow recycling"
 
 
 def response_for_target_date(target_date, schedule, question, intent):
