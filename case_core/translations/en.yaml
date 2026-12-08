@@ -41,6 +41,9 @@ configuration:
   case_web_api_token:
     name: Web API token
     description: Optional token sent by the web UI to the API.
+  home_assistant_environment_entities:
+    name: Room sensor entity overrides
+    description: Optional JSON mapping of room names to Home Assistant temperature, humidity, battery and linkquality entity IDs. Default names are discovered automatically.
 network:
   80/TCP: CASE web UI
   8000/TCP: CASE API

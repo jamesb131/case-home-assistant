@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 
 import { API_BASE, apiFetch } from "./config";
+import { prepareEnvironmentReadings, metricScale, environmentPath } from "./environmentChart";
 import HalloweenDecor from "./HalloweenDecor";
 import { HALLOWEEN_START, HALLOWEEN_END, isHalloweenActive } from "./halloween";
 
@@ -1496,36 +1497,40 @@ function App() {
     try {
       const res = await apiFetch(`${API_BASE}/iot/zigbee/environment`);
       const json = await res.json();
-
-      if (!res.ok) throw new Error(json.error || json.snapshot_error || `Zigbee environment API returned ${res.status}`);
+      if (!res.ok) throw new Error(json.error || `Room sensor API returned ${res.status}`);
 
       const readings = json.readings || [];
       const histories = {};
+      const historyErrors = {};
       await Promise.allSettled(
-        readings.map(async (reading) => {
-          const historyRes = await apiFetch(
-            `${API_BASE}/iot/zigbee/environment/${encodeURIComponent(reading.device_name)}/readings?hours=24&limit=1000`
-          );
-          const historyJson = await historyRes.json();
-          if (historyRes.ok) {
-            histories[reading.device_name] = historyJson.readings || [];
+        (json.devices || readings.map((reading) => reading.device_name)).map(async (name) => {
+          try {
+            const historyRes = await apiFetch(
+              `${API_BASE}/iot/zigbee/environment/${encodeURIComponent(name)}/readings?hours=24&limit=20000`
+            );
+            const history = await historyRes.json();
+            if (!historyRes.ok) throw new Error(history.error || "History request failed");
+            histories[name] = history.readings || [];
+            if (history.history_error) historyErrors[name] = history.history_error;
+          } catch (err) {
+            historyErrors[name] = err.message;
           }
         })
       );
-
-      setZigbeeEnvironment({
-        ...json,
-        histories,
+      setZigbeeEnvironment((current) => {
+        const nextHistories = { ...(current?.histories || {}) };
+        for (const [name, history] of Object.entries(histories)) {
+          if (!historyErrors[name] || !nextHistories[name]?.length) nextHistories[name] = history;
+        }
+        return { ...json, histories: nextHistories, history_end: Date.now() };
       });
-      setZigbeeEnvironmentError(buildZigbeeEnvironmentWarning(json));
+      const warning = buildZigbeeEnvironmentWarning(json);
+      setZigbeeEnvironmentError(warning || (Object.keys(historyErrors).length
+        ? "Room history could not refresh. Showing the last available readings." : null));
     } catch (err) {
       console.error(err);
       setZigbeeEnvironmentError(err.message);
-      setZigbeeEnvironment((current) => ({
-        ...(current || {}),
-        configured: false,
-        error: err.message,
-      }));
+      setZigbeeEnvironment((current) => ({ ...(current || {}), error: err.message }));
     }
   }
 
@@ -7666,6 +7671,7 @@ function WeatherPage({
                 key={reading.device_name}
                 reading={reading}
                 history={histories[reading.device_name] || []}
+                historyEnd={zigbeeEnvironment.history_end}
                 airtouchZone={findAirtouchZoneForSensor(airtouchStatus, reading.device_name)}
                 onVentToggle={runAirtouchCommand}
               />
@@ -7709,8 +7715,8 @@ function WeatherPage({
   );
 }
 
-function EnvironmentRoomCard({ reading, history, airtouchZone, onVentToggle }) {
-  const stale = isStaleReading(reading);
+function EnvironmentRoomCard({ reading, history, historyEnd, airtouchZone, onVentToggle }) {
+  const stale = reading.available === false || isStaleReading(reading);
   const zoneAvailable = Boolean(airtouchZone?.available);
 
   return (
@@ -7733,7 +7739,7 @@ function EnvironmentRoomCard({ reading, history, airtouchZone, onVentToggle }) {
             whiteSpace: "nowrap",
           }}
         >
-          {stale ? "Stale" : "Live"}
+          {reading.available === false ? "Unavailable" : stale ? "Stale" : "Live"}
         </span>
       </div>
 
@@ -7751,7 +7757,12 @@ function EnvironmentRoomCard({ reading, history, airtouchZone, onVentToggle }) {
         </div>
       ) : null}
 
-      <EnvironmentSparkline readings={history} />
+      <EnvironmentSparkline readings={history} end={historyEnd} />
+      <div className="tiny" style={{ marginTop: "5px" }}>
+        Last report: {(reading.payload_at || reading.captured_at)
+          ? new Date(reading.payload_at || reading.captured_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+          : "Unknown"}
+      </div>
 
       {airtouchZone && (
         <button
@@ -7801,8 +7812,9 @@ function MiniMetric({ label, value }) {
   );
 }
 
-function EnvironmentSparkline({ readings }) {
-  const points = sampleEnvironmentReadings(readings, 24);
+function EnvironmentSparkline({ readings, end = 0 }) {
+  const start = end - 24 * 60 * 60 * 1000;
+  const points = prepareEnvironmentReadings(readings, start, end);
   const temperaturePoints = points.filter((reading) => reading.temperature_c !== null && reading.temperature_c !== undefined);
   const humidityPoints = points.filter((reading) => reading.humidity_percent !== null && reading.humidity_percent !== undefined);
 
@@ -7819,88 +7831,16 @@ function EnvironmentSparkline({ readings }) {
   const width = 220;
   const height = 54;
   const padding = 7;
-  const temperaturePath = smoothSvgPath(temperaturePoints, "temperature_c", width, height, padding, temperatureScale.min, temperatureScale.range);
-  const humidityPath = smoothSvgPath(humidityPoints, "humidity_percent", width, height, padding, humidityScale.min, humidityScale.range);
+  const temperaturePath = environmentPath(points, "temperature_c", width, height, padding, temperatureScale, start, end);
+  const humidityPath = environmentPath(points, "humidity_percent", width, height, padding, humidityScale, start, end);
 
   return (
     <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="24 hour temperature and humidity trend" style={{ width: "100%", height: "54px", marginTop: "12px", display: "block" }}>
       <rect x="0" y="0" width={width} height={height} rx="14" fill="#f8fafc" />
-      {humidityPath && <path d={humidityPath} fill="none" stroke="#a78bfa" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" opacity="0.85" />}
-      {temperaturePath && <path d={temperaturePath} fill="none" stroke="#38bdf8" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />}
+      {humidityPath && <path d={humidityPath} fill="none" stroke="#a78bfa" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" opacity="0.85" />}
+      {temperaturePath && <path d={temperaturePath} fill="none" stroke="#38bdf8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />}
     </svg>
   );
-}
-
-function sampleEnvironmentReadings(readings, targetCount = 24) {
-  const ordered = [...(readings || [])]
-    .map((reading) => ({
-      ...reading,
-      capturedDate: new Date(reading.captured_at || reading.payload_at),
-    }))
-    .filter((reading) => !Number.isNaN(reading.capturedDate.getTime()))
-    .sort((a, b) => a.capturedDate - b.capturedDate);
-
-  if (ordered.length <= targetCount) return ordered;
-
-  const sampled = [];
-  const bucketSize = ordered.length / targetCount;
-
-  for (let i = 0; i < targetCount; i += 1) {
-    const start = Math.floor(i * bucketSize);
-    const end = Math.max(start + 1, Math.floor((i + 1) * bucketSize));
-    const bucket = ordered.slice(start, end);
-    const last = bucket[bucket.length - 1];
-    sampled.push({
-      ...last,
-      temperature_c: averageMetric(bucket, "temperature_c"),
-      humidity_percent: averageMetric(bucket, "humidity_percent"),
-    });
-  }
-
-  return sampled;
-}
-
-function averageMetric(items, key) {
-  const values = items
-    .map((item) => item[key])
-    .filter((value) => value !== null && value !== undefined)
-    .map(Number)
-    .filter((value) => !Number.isNaN(value));
-
-  if (!values.length) return null;
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
-}
-
-function metricScale(points, key) {
-  const values = points
-    .map((point) => Number(point[key]))
-    .filter((value) => !Number.isNaN(value));
-
-  if (!values.length) return { min: 0, range: 1 };
-
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  return { min, range: Math.max(1, max - min) };
-}
-
-function smoothSvgPath(points, key, width, height, padding, min, range) {
-  const mapped = points
-    .filter((point) => point[key] !== null && point[key] !== undefined)
-    .map((point, index, series) => ({
-      x: padding + (index / Math.max(1, series.length - 1)) * (width - padding * 2),
-      y: height - padding - ((Number(point[key]) - min) / range) * (height - padding * 2),
-    }));
-
-  if (mapped.length < 2) return "";
-
-  return mapped
-    .map((point, index) => {
-      if (index === 0) return `M ${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
-      const previous = mapped[index - 1];
-      const cx = (previous.x + point.x) / 2;
-      return `Q ${previous.x.toFixed(1)} ${previous.y.toFixed(1)} ${cx.toFixed(1)} ${((previous.y + point.y) / 2).toFixed(1)} T ${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
-    })
-    .join(" ");
 }
 
 function isUtilityEnvironmentSensor(name) {
@@ -7922,6 +7862,9 @@ function normaliseName(value) {
 function buildZigbeeEnvironmentWarning(environment) {
   const errors = environment?.snapshot_errors || [];
   if (!errors.length) return null;
+  if (environment.source === "home_assistant") {
+    return `Room sensor data could not refresh for ${errors.map((error) => error.device_name).join(", ")}. Showing available stored readings.`;
+  }
 
   const readingsByName = new Map((environment?.readings || []).map((reading) => [reading.device_name, reading]));
   const oldDevices = errors
@@ -7954,9 +7897,10 @@ function buildZigbeeMeterWarning(meters) {
 }
 
 function isStaleReading(reading) {
-  const rawTime = reading.captured_at;
-  if (!rawTime) return false;
-  return Date.now() - new Date(rawTime).getTime() > 12 * 60 * 60 * 1000;
+  const rawTime = reading.payload_at || reading.captured_at;
+  if (!rawTime) return true;
+  const time = new Date(rawTime).getTime();
+  return !Number.isFinite(time) || Date.now() - time > 12 * 60 * 60 * 1000;
 }
 
 function mergeAirtouchStatus(current, next) {

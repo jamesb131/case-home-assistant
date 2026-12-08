@@ -1150,8 +1150,10 @@ def zigbee_meter_command(request: ZigbeeMeterCommandRequest):
 
 @app.get("/iot/zigbee/environment")
 def zigbee_environment_status():
-    snapshot = get_snapshot("iot.zigbee_environment")
     status = get_zigbee_environment_status()
+    if status.get("source") == "home_assistant":
+        return status
+    snapshot = get_snapshot("iot.zigbee_environment")
     snapshot_payload = snapshot["payload"] if snapshot else {}
 
     return {
@@ -1166,12 +1168,15 @@ def zigbee_environment_status():
 
 @app.post("/iot/zigbee/environment/refresh")
 def refresh_zigbee_environment_status():
+    from app.services.home_assistant_client import get_home_assistant_config
+    if get_home_assistant_config()["configured"]:
+        return get_zigbee_environment_status()
     return poll_zigbee_environment_snapshot()
 
 @app.get("/iot/zigbee/environment/{device_name}/readings")
-def zigbee_environment_readings(device_name: str, hours: int = 12, limit: int = 180):
+def zigbee_environment_readings(device_name: str, hours: int = 24, limit: int = 20000):
     bounded_hours = max(1, min(hours, 168))
-    bounded_limit = max(1, min(limit, 1000))
+    bounded_limit = max(1, min(limit, 20000))
     return get_zigbee_environment_history(device_name, hours=bounded_hours, limit=bounded_limit)
 
 @app.get("/news/latest")

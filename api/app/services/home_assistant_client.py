@@ -1,11 +1,42 @@
 import json
 import os
+from urllib.parse import quote
 
 import requests
 
 
 class HomeAssistantUnavailable(Exception):
     pass
+
+
+def get_home_assistant_json(path, params=None):
+    config = get_home_assistant_config()
+    try:
+        response = requests.get(
+            f"{config['url']}/api/{path}",
+            headers=get_home_assistant_headers(), params=params, timeout=15,
+        )
+        response.raise_for_status()
+        return response.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise HomeAssistantUnavailable(f"Home Assistant read failed: {exc}") from exc
+
+
+def get_entity_states():
+    return get_home_assistant_json("states")
+
+
+def get_entity_history(entity_ids, start, end):
+    return get_home_assistant_json(
+        f"history/period/{quote(start.isoformat(), safe='')}",
+        params={
+            "filter_entity_id": ",".join(entity_ids),
+            "end_time": end.isoformat(),
+            "minimal_response": "true",
+            "no_attributes": "true",
+            "significant_changes_only": "0",
+        },
+    )
 
 
 def get_home_assistant_config():
