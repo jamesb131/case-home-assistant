@@ -22,9 +22,11 @@ is `HOME_ASSISTANT_ENVIRONMENT_ENTITIES`):
 Values are entity IDs. Optional metric keys are `temperature`, `humidity`,
 `battery`, and `linkquality`. Automatic matching still applies to omitted keys.
 
-The existing blue/purple compact charts plot all recorded changes with thinner,
-straight lines on a shared 24-hour time axis. Each metric keeps its own vertical
-scale. Unknown/unavailable states break the relevant line; missing samples are
+Room cards show temperature to one decimal place and a larger blue temperature
+chart with temperature and time axes. Select a graph to open a larger view with
+separate temperature and humidity graphs and values on touch or hover. All
+recorded changes are retained on a shared 24-hour time axis; each metric has its
+own vertical scale. Unknown/unavailable states break the relevant line; missing samples are
 not invented. Current readings retain HA's report timestamps. History requests
 refresh each minute and preserve the previous chart if a request fails.
 

@@ -6,7 +6,11 @@ export function prepareEnvironmentReadings(readings, start = -Infinity, end = In
     if (Number.isFinite(time)) byTime.set(time, { ...byTime.get(time), ...reading, time });
   }
   const ordered = [...byTime.values()].sort((a, b) => a.time - b.time);
-  const previous = ordered.findLast((point) => point.time < start);
+  let previous;
+  for (const point of ordered) {
+    if (point.time >= start) break;
+    previous = point;
+  }
   const visible = ordered.filter((point) => point.time >= start && point.time <= end);
   if (previous) visible.unshift({ ...previous, time: start });
   return visible;

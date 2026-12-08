@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 
 import { API_BASE, apiFetch } from "./config";
-import { prepareEnvironmentReadings, metricScale, environmentPath } from "./environmentChart";
+import EnvironmentRoomCard from "./EnvironmentRoomCard";
 import HalloweenDecor from "./HalloweenDecor";
 import { HALLOWEEN_START, HALLOWEEN_END, isHalloweenActive } from "./halloween";
 
@@ -2707,8 +2707,6 @@ function App() {
               zigbeeEnvironment={zigbeeEnvironment}
               zigbeeEnvironmentError={zigbeeEnvironmentError}
               refreshZigbeeEnvironment={refreshZigbeeEnvironment}
-              airtouchStatus={airtouchStatus}
-              runAirtouchCommand={runAirtouchCommand}
             />
           )}
         </main>
@@ -7597,8 +7595,6 @@ function WeatherPage({
   zigbeeEnvironment,
   zigbeeEnvironmentError,
   refreshZigbeeEnvironment,
-  airtouchStatus,
-  runAirtouchCommand,
 }) {
   if (!weather) {
     return <section className="card">Weather is loading.</section>;
@@ -7651,7 +7647,7 @@ function WeatherPage({
         <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", alignItems: "center", marginBottom: "12px" }}>
           <div>
             <h2 style={{ margin: 0, fontSize: "24px" }}>Rooms</h2>
-            <div className="muted" style={{ marginTop: "4px" }}>Temperature and humidity over the last 24 hours</div>
+            <div className="muted" style={{ marginTop: "4px" }}>Temperature over the last 24 hours · Expand a graph for humidity</div>
           </div>
           <button className="button secondary" onClick={refreshZigbeeEnvironment} style={{ width: "auto", minHeight: "38px", padding: "8px 14px" }}>
             Refresh
@@ -7672,8 +7668,6 @@ function WeatherPage({
                 reading={reading}
                 history={histories[reading.device_name] || []}
                 historyEnd={zigbeeEnvironment.history_end}
-                airtouchZone={findAirtouchZoneForSensor(airtouchStatus, reading.device_name)}
-                onVentToggle={runAirtouchCommand}
               />
             ))}
           </div>
@@ -7715,75 +7709,6 @@ function WeatherPage({
   );
 }
 
-function EnvironmentRoomCard({ reading, history, historyEnd, airtouchZone, onVentToggle }) {
-  const stale = reading.available === false || isStaleReading(reading);
-  const zoneAvailable = Boolean(airtouchZone?.available);
-
-  return (
-    <section className="card" style={{ padding: "18px", minHeight: "240px" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: "10px", alignItems: "flex-start" }}>
-        <div>
-          <div className="muted">{reading.device_name}</div>
-          <div style={{ fontSize: "34px", fontWeight: 950, lineHeight: 1.05, marginTop: "6px" }}>
-            {formatMetric(reading.temperature_c, "°C")}
-          </div>
-        </div>
-        <span
-          style={{
-            borderRadius: "999px",
-            padding: "6px 9px",
-            fontSize: "11px",
-            fontWeight: 900,
-            background: stale ? "#fee2e2" : "#dcfce7",
-            color: stale ? "#991b1b" : "#15803d",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {reading.available === false ? "Unavailable" : stale ? "Stale" : "Live"}
-        </span>
-      </div>
-
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "8px", marginTop: "12px" }}>
-        <MiniMetric label="Humidity" value={formatMetric(reading.humidity_percent, "%")} />
-        <MiniMetric label="Battery" value={formatMetric(reading.battery_percent, "%")} />
-        <MiniMetric label="Signal" value={reading.linkquality ?? "--"} />
-      </div>
-
-      {(reading.co2_ppm !== null && reading.co2_ppm !== undefined) || reading.air_quality || reading.voc_index !== null ? (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "8px", marginTop: "8px" }}>
-          <MiniMetric label="CO2" value={formatMetric(reading.co2_ppm, " ppm")} />
-          <MiniMetric label="VOC" value={reading.voc_index ?? "--"} />
-          <MiniMetric label="Air" value={reading.air_quality || "--"} />
-        </div>
-      ) : null}
-
-      <EnvironmentSparkline readings={history} end={historyEnd} />
-      <div className="tiny" style={{ marginTop: "5px" }}>
-        Last report: {(reading.payload_at || reading.captured_at)
-          ? new Date(reading.payload_at || reading.captured_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
-          : "Unknown"}
-      </div>
-
-      {airtouchZone && (
-        <button
-          className="button"
-          disabled={!zoneAvailable}
-          onClick={() => onVentToggle(airtouchZone.on ? "zone_off" : "zone_on", { zone: airtouchZone.name })}
-          style={{
-            marginTop: "12px",
-            width: "100%",
-            minHeight: "40px",
-            background: airtouchZone.on ? "#dcfce7" : "#111827",
-            color: airtouchZone.on ? "#14532d" : "white",
-          }}
-        >
-          {airtouchZone.on ? "Vent open" : "Open vent"}
-        </button>
-      )}
-    </section>
-  );
-}
-
 function EnvironmentUtilityCard({ reading }) {
   return (
     <section className="card" style={{ padding: "16px" }}>
@@ -7803,60 +7728,8 @@ function EnvironmentUtilityCard({ reading }) {
   );
 }
 
-function MiniMetric({ label, value }) {
-  return (
-    <div style={{ borderRadius: "14px", background: "#f8fafc", padding: "9px 10px", minWidth: 0 }}>
-      <div className="tiny">{label}</div>
-      <div style={{ fontSize: "16px", fontWeight: 950, marginTop: "3px", whiteSpace: "nowrap" }}>{value}</div>
-    </div>
-  );
-}
-
-function EnvironmentSparkline({ readings, end = 0 }) {
-  const start = end - 24 * 60 * 60 * 1000;
-  const points = prepareEnvironmentReadings(readings, start, end);
-  const temperaturePoints = points.filter((reading) => reading.temperature_c !== null && reading.temperature_c !== undefined);
-  const humidityPoints = points.filter((reading) => reading.humidity_percent !== null && reading.humidity_percent !== undefined);
-
-  if (temperaturePoints.length < 2 && humidityPoints.length < 2) {
-    return (
-      <div style={{ height: "54px", borderRadius: "14px", background: "#f8fafc", marginTop: "12px", display: "grid", placeItems: "center" }}>
-        <span className="tiny">Trend starts after a few readings</span>
-      </div>
-    );
-  }
-
-  const temperatureScale = metricScale(temperaturePoints, "temperature_c");
-  const humidityScale = metricScale(humidityPoints, "humidity_percent");
-  const width = 220;
-  const height = 54;
-  const padding = 7;
-  const temperaturePath = environmentPath(points, "temperature_c", width, height, padding, temperatureScale, start, end);
-  const humidityPath = environmentPath(points, "humidity_percent", width, height, padding, humidityScale, start, end);
-
-  return (
-    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="24 hour temperature and humidity trend" style={{ width: "100%", height: "54px", marginTop: "12px", display: "block" }}>
-      <rect x="0" y="0" width={width} height={height} rx="14" fill="#f8fafc" />
-      {humidityPath && <path d={humidityPath} fill="none" stroke="#a78bfa" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" opacity="0.85" />}
-      {temperaturePath && <path d={temperaturePath} fill="none" stroke="#38bdf8" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />}
-    </svg>
-  );
-}
-
 function isUtilityEnvironmentSensor(name) {
   return /(fridge|garage|store|storeroom|wine|cooler|freezer|pantry|shed)/i.test(name || "");
-}
-
-function findAirtouchZoneForSensor(status, sensorName) {
-  const sensorKey = normaliseName(sensorName);
-  return (status?.zones || []).find((zone) => {
-    const zoneKey = normaliseName(zone.name);
-    return sensorKey === zoneKey || sensorKey.includes(zoneKey) || zoneKey.includes(sensorKey);
-  });
-}
-
-function normaliseName(value) {
-  return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
 function buildZigbeeEnvironmentWarning(environment) {
